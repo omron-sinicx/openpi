@@ -68,7 +68,33 @@ class Policy(BasePolicy):
     def infer(self, obs: dict, *, noise: np.ndarray | None = None) -> dict:  # type: ignore[misc]
         # Make a copy since transformations may modify the inputs in place.
         inputs = jax.tree.map(lambda x: x, obs)
+
+        if not hasattr(self, "_debug_count"):
+            self._debug_count = 0
+        self._debug_count += 1
+
+        if self._debug_count <= 2:
+            import logging as _log
+            _log.info("[DEBUG-pre] obs keys: %s", list(obs.keys()))
+            for k, v in obs.items():
+                if isinstance(v, np.ndarray):
+                    _log.info("[DEBUG-pre]   %s: shape=%s dtype=%s min=%.4f max=%.4f", k, v.shape, v.dtype, float(v.min()), float(v.max()))
+                elif isinstance(v, dict):
+                    _log.info("[DEBUG-pre]   %s: dict keys=%s", k, list(v.keys()))
+
         inputs = self._input_transform(inputs)
+
+        if self._debug_count <= 2:
+            import logging as _log
+            _log.info("[DEBUG-post] transformed keys: %s", list(inputs.keys()))
+            if "state" in inputs:
+                s = np.asarray(inputs["state"])
+                _log.info("[DEBUG-post]   state: shape=%s values=%s", s.shape, np.array2string(s, precision=4))
+            if "image" in inputs:
+                for ik, iv in inputs["image"].items():
+                    iv_np = np.asarray(iv)
+                    _log.info("[DEBUG-post]   image/%s: shape=%s dtype=%s min=%.1f max=%.1f", ik, iv_np.shape, iv_np.dtype, float(iv_np.min()), float(iv_np.max()))
+
         if not self._is_pytorch_model:
             # Make a batch and convert to jax.Array.
             inputs = jax.tree.map(lambda x: jnp.asarray(x)[np.newaxis, ...], inputs)

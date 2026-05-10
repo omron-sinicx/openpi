@@ -61,6 +61,17 @@ class WebsocketPolicyServer:
                 action = self._policy.infer(obs)
                 infer_time = time.monotonic() - infer_time
 
+                import numpy as np
+                act = action.get("actions")
+                act_shape = np.asarray(act).shape if act is not None else None
+                reasoning = action.get("reasoning")
+                logger.info(
+                    "infer %.0fms | actions %s | reasoning: %s",
+                    infer_time * 1000,
+                    act_shape,
+                    reasoning[:200] if isinstance(reasoning, str) else reasoning,
+                )
+
                 action["server_timing"] = {
                     "infer_ms": infer_time * 1000,
                 }
