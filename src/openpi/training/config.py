@@ -462,23 +462,33 @@ class LeRobotUR5eDataConfig(DataConfigFactory):
     State uses the same EEF representation so DeltaActions computes meaningful deltas.
     """
 
-    default_prompt: str = "pick up the carrot"
+    default_prompt: str | None = None
+    # LeRobot datasets may use either nested observation keys or flat top-level keys.
+    use_flat_schema: bool = False
 
     @override
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        if self.use_flat_schema:
+            repack_structure = {
+                "base_rgb": "image",
+                "wrist_rgb": "wrist_image",
+                "state": "state",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
+        else:
+            repack_structure = {
+                "base_rgb": "observation/image/extra_camera",
+                "wrist_rgb": "observation/image/wrist_camera",
+                "eef_pos": "observation/eef_pos",
+                "eef_rot": "observation/eef_rot_axis_angle",
+                "gripper": "observation/gripper",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
         repack_transform = _transforms.Group(
             inputs=[
-                _transforms.RepackTransform(
-                    {
-                        "base_rgb": "observation/image/extra_camera",
-                        "wrist_rgb": "observation/image/wrist_camera",
-                        "eef_pos": "observation/eef_pos",
-                        "eef_rot": "observation/eef_rot_axis_angle",
-                        "gripper": "observation/gripper",
-                        "actions": "actions",
-                        "prompt": "prompt",
-                    }
-                )
+                _transforms.RepackTransform(repack_structure),
             ]
         )
 
@@ -1154,6 +1164,37 @@ _CONFIGS = [
         batch_size=8,
     ),
     #
+    # UR5e peg in hole configs
+    #
+    TrainConfig(
+        name="pi05_ur5e_peg_in_hole_lora",
+        model=pi0_config.Pi0Config(
+            pi05=True,
+            action_dim=32,
+            action_horizon=16,
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ),
+        data=LeRobotUR5eDataConfig(
+            repo_id="yutaku/ur5e_peg_in_hole-v2",
+            use_flat_schema=True,
+            base_config=DataConfig(
+                prompt_from_task=True,
+            ),
+            assets=AssetsConfig(asset_id="yutaku/ur5e_peg_in_hole-v2"),
+        ),
+        weight_loader=weight_loaders.CheckpointWeightLoader(
+            "gs://openpi-assets/checkpoints/pi05_base/params"
+        ),
+        freeze_filter=pi0_config.Pi0Config(
+            paligemma_variant="gemma_2b_lora",
+            action_expert_variant="gemma_300m_lora",
+        ).get_freeze_filter(),
+        ema_decay=None,
+        num_train_steps=20_000,
+        batch_size=8,
+    ),
+    
     # RoboArena configs.
     #
     *roboarena_config.get_roboarena_configs(),
