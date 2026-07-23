@@ -462,26 +462,49 @@ class LeRobotUR5eDataConfig(DataConfigFactory):
     State uses the same EEF representation so DeltaActions computes meaningful deltas.
     """
 
-    default_prompt: str = "pick up the carrot"
+    # default_prompt: str = "pick up the carrot"
+    default_prompt: str | None = None
+    # LeRobot datasets may use either nested observation keys or flat top-level keys.
+    use_flat_schema: bool = False
 
     @override
     def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> DataConfig:
+        # repack_transform = _transforms.Group(
+        #     inputs=[
+        #         _transforms.RepackTransform(
+        #             {
+        #                 "base_rgb": "observation/image/extra_camera",
+        #                 "wrist_rgb": "observation/image/wrist_camera",
+        #                 "eef_pos": "observation/eef_pos",
+        #                 "eef_rot": "observation/eef_rot_axis_angle",
+        #                 "gripper": "observation/gripper",
+        #                 "actions": "actions",
+        #                 "prompt": "prompt",
+        #             }
+        #         )
+        #     ]
+        # )
+        if self.use_flat_schema:
+            repack_structure = {
+                "base_rgb": "image",
+                "wrist_rgb": "wrist_image",
+                "state": "state",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
+        else:
+            repack_structure = {
+                "base_rgb": "observation/image/extra_camera",
+                "wrist_rgb": "observation/image/wrist_camera",
+                "eef_pos": "observation/eef_pos",
+                "eef_rot": "observation/eef_rot_axis_angle",
+                "gripper": "observation/gripper",
+                "actions": "actions",
+                "prompt": "prompt",
+            }
         repack_transform = _transforms.Group(
-            inputs=[
-                _transforms.RepackTransform(
-                    {
-                        "base_rgb": "observation/image/extra_camera",
-                        "wrist_rgb": "observation/image/wrist_camera",
-                        "eef_pos": "observation/eef_pos",
-                        "eef_rot": "observation/eef_rot_axis_angle",
-                        "gripper": "observation/gripper",
-                        "actions": "actions",
-                        "prompt": "prompt",
-                    }
-                )
-            ]
+            inputs=[_transforms.RepackTransform(repack_structure)],
         )
-
         data_transforms = _transforms.Group(
             inputs=[ur5e_policy.UR5eInputs(model_type=model_config.model_type)],
             outputs=[ur5e_policy.UR5eOutputs()],
@@ -597,6 +620,79 @@ class TrainConfig:
     def __post_init__(self) -> None:
         if self.resume and self.overwrite:
             raise ValueError("Cannot resume and overwrite at the same time.")
+
+
+# ---------------------------------------------------------------------------
+#  Pi0.5 UR5e LoRA helper — add new models here instead of duplicating blocks.
+# ---------------------------------------------------------------------------
+_UR5E_LORA_MODEL = pi0_config.Pi0Config(
+    pi05=True,
+    action_dim=32,
+    action_horizon=10,
+    paligemma_variant="gemma_2b_lora",
+    action_expert_variant="gemma_300m_lora",
+)
+_UR5E_LORA_WEIGHT_LOADER = weight_loaders.CheckpointWeightLoader(
+    "gs://openpi-assets/checkpoints/pi05_base/params"
+)
+_UR5E_LORA_FREEZE_FILTER = pi0_config.Pi0Config(
+    paligemma_variant="gemma_2b_lora",
+    action_expert_variant="gemma_300m_lora",
+).get_freeze_filter()
+
+
+def _ur5e_lora_config(
+    name: str,
+    repo_id: str,
+    asset_id: str,
+    default_prompt: str = "pick up the object",
+) -> TrainConfig:
+    """Create a Pi0.5 UR5e LoRA TrainConfig with standard settings."""
+    return TrainConfig(
+        name=name,
+        model=_UR5E_LORA_MODEL,
+        data=LeRobotUR5eDataConfig(
+            repo_id=repo_id,
+            default_prompt=default_prompt,
+            base_config=DataConfig(prompt_from_task=True),
+            assets=AssetsConfig(asset_id=asset_id),
+        ),
+        weight_loader=_UR5E_LORA_WEIGHT_LOADER,
+        freeze_filter=_UR5E_LORA_FREEZE_FILTER,
+        ema_decay=None,
+        num_train_steps=20_000,
+        batch_size=8,
+    )
+
+
+def _ur5e_lora_configs() -> list[TrainConfig]:
+    """All Pi0.5 UR5e LoRA configs. Add new models here."""
+    return [
+        _ur5e_lora_config(
+            "pi05_ur5e_pick_carrot_place_plate_lora",
+            "jsiburian/ur5e_pick_carrot_place_plate_100",
+            "jsiburian/ur5e_pick_carrot_place_plate_100",
+            default_prompt="pick up the carrot and place it on the plate",
+        ),
+        _ur5e_lora_config(
+            "pi05_ur5e_pick_carrot_place_plate_subset50_lora",
+            "jsiburian/ur5e_pick_carrot_place_plate_100_subset50",
+            "jsiburian/ur5e_pick_carrot_place_plate_100_subset50",
+            default_prompt="pick up the carrot and place it on the plate",
+        ),
+        _ur5e_lora_config(
+            "pi05_ur5e_pick_3obj_90_lora",
+            "jsiburian/ur5e-pick-3obj-90-lerobot-v2",
+            "jsiburian/ur5e_pick_3obj_90",
+        ),
+        _ur5e_lora_config(
+            "pi05_ur5e_cluttered_pick_3obj_120_lora",
+            "jsiburian/ur5e-cluttered-pick-3obj-120-lerobot-v2",
+            "jsiburian/ur5e-cluttered-pick-3obj-120-lerobot-v2",
+        ),
+        # peg-in-hole uses action_horizon=16 + use_flat_schema=True — see
+        # dedicated TrainConfig("pi05_ur5e_peg_in_hole_lora") in _CONFIGS.
+    ]
 
 
 # Use `get_config` if you need to get a config by name in your code.
@@ -1056,32 +1152,9 @@ _CONFIGS = [
         num_train_steps=20_000,
         batch_size=32,
     ),
-    TrainConfig(
-        name="pi05_ur5e_pick_carrot_place_plate_lora",
-        model=pi0_config.Pi0Config(
-            pi05=True,
-            action_dim=32,
-            action_horizon=10,
-            paligemma_variant="gemma_2b_lora",
-            action_expert_variant="gemma_300m_lora",
-        ),
-        data=LeRobotUR5eDataConfig(
-            repo_id="jsiburian/ur5e_pick_carrot_place_plate_100",
-            default_prompt="pick up the carrot and place it on the plate",
-            base_config=DataConfig(prompt_from_task=True),
-            assets=AssetsConfig(asset_id="jsiburian/ur5e_pick_carrot_place_plate_100"),
-        ),
-        weight_loader=weight_loaders.CheckpointWeightLoader(
-            "gs://openpi-assets/checkpoints/pi05_base/params"
-        ),
-        freeze_filter=pi0_config.Pi0Config(
-            paligemma_variant="gemma_2b_lora",
-            action_expert_variant="gemma_300m_lora",
-        ).get_freeze_filter(),
-        ema_decay=None,
-        num_train_steps=20_000,
-        batch_size=8,
-    ),
+    #
+    # Pi0.5 UR5e full-finetune (non-LoRA) configs.
+    #
     TrainConfig(
         name="pi05_ur5e_pick_carrot_place_plate",
         model=pi0_config.Pi0Config(
@@ -1101,20 +1174,25 @@ _CONFIGS = [
         num_train_steps=20_000,
         batch_size=32,
     ),
+    #
+    # UR5e peg in hole configs
+    #
     TrainConfig(
-        name="pi05_ur5e_pick_carrot_place_plate_subset50_lora",
+        name="pi05_ur5e_peg_in_hole_lora",
         model=pi0_config.Pi0Config(
             pi05=True,
             action_dim=32,
-            action_horizon=10,
+            action_horizon=16,
             paligemma_variant="gemma_2b_lora",
             action_expert_variant="gemma_300m_lora",
         ),
         data=LeRobotUR5eDataConfig(
-            repo_id="jsiburian/ur5e_pick_carrot_place_plate_100_subset50",
-            default_prompt="pick up the carrot and place it on the plate",
-            base_config=DataConfig(prompt_from_task=True),
-            assets=AssetsConfig(asset_id="jsiburian/ur5e_pick_carrot_place_plate_100_subset50"),
+            repo_id="yutaku/ur5e_peg_in_hole-v2",
+            use_flat_schema=True,
+            base_config=DataConfig(
+                prompt_from_task=True,
+            ),
+            assets=AssetsConfig(asset_id="yutaku/ur5e_peg_in_hole-v2"),
         ),
         weight_loader=weight_loaders.CheckpointWeightLoader(
             "gs://openpi-assets/checkpoints/pi05_base/params"
@@ -1127,32 +1205,10 @@ _CONFIGS = [
         num_train_steps=20_000,
         batch_size=8,
     ),
-    TrainConfig(
-        name="pi05_ur5e_pick_3obj_90_lora",
-        model=pi0_config.Pi0Config(
-            pi05=True,
-            action_dim=32,
-            action_horizon=10,
-            paligemma_variant="gemma_2b_lora",
-            action_expert_variant="gemma_300m_lora",
-        ),
-        data=LeRobotUR5eDataConfig(
-            repo_id="jsiburian/ur5e-pick-3obj-90-lerobot-v2",
-            default_prompt="pick up the object",
-            base_config=DataConfig(prompt_from_task=True),
-            assets=AssetsConfig(asset_id="jsiburian/ur5e_pick_3obj_90"),
-        ),
-        weight_loader=weight_loaders.CheckpointWeightLoader(
-            "gs://openpi-assets/checkpoints/pi05_base/params"
-        ),
-        freeze_filter=pi0_config.Pi0Config(
-            paligemma_variant="gemma_2b_lora",
-            action_expert_variant="gemma_300m_lora",
-        ).get_freeze_filter(),
-        ema_decay=None,
-        num_train_steps=20_000,
-        batch_size=8,
-    ),
+    #
+    # Pi0.5 UR5e LoRA configs — use _ur5e_lora_config() to add new ones.
+    #
+    *_ur5e_lora_configs(),
     #
     # RoboArena configs.
     #

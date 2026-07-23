@@ -63,6 +63,24 @@ def create_trained_policy(
             raise ValueError("Asset id is required to load norm stats.")
         norm_stats = _checkpoints.load_norm_stats(checkpoint_dir / "assets", data_config.asset_id)
 
+    action_convention = os.environ.get("OPENPI_ACTION_CONVENTION", "delta").strip().lower()
+    skip_absolute_actions = action_convention == "absolute"
+    if skip_absolute_actions:
+        logging.info(
+            "OPENPI_ACTION_CONVENTION=absolute: skipping AbsoluteActions; "
+            "model outputs are absolute EEF targets."
+        )
+
+    output_transforms = [
+        *data_config.model_transforms.outputs,
+        transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
+    ]
+    for transform in data_config.data_transforms.outputs:
+        if skip_absolute_actions and isinstance(transform, transforms.AbsoluteActions):
+            continue
+        output_transforms.append(transform)
+    output_transforms.extend(repack_transforms.outputs)
+
     # Determine the device to use for PyTorch models
     if is_pytorch and pytorch_device is None:
         try:
@@ -81,12 +99,7 @@ def create_trained_policy(
             transforms.Normalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
             *data_config.model_transforms.inputs,
         ],
-        output_transforms=[
-            *data_config.model_transforms.outputs,
-            transforms.Unnormalize(norm_stats, use_quantiles=data_config.use_quantile_norm),
-            *data_config.data_transforms.outputs,
-            *repack_transforms.outputs,
-        ],
+        output_transforms=output_transforms,
         sample_kwargs=sample_kwargs,
         metadata=train_config.policy_metadata,
         is_pytorch=is_pytorch,

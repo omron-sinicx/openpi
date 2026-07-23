@@ -38,13 +38,25 @@ class UR5eInputs(transforms.DataTransformFn):
     model_type: _model.ModelType = _model.ModelType.PI05
 
     def __call__(self, data: dict) -> dict:
-        eef_pos = np.asarray(data["eef_pos"], dtype=np.float32)
-        eef_rot = np.asarray(data["eef_rot"], dtype=np.float32)
-        gripper = np.asarray(data["gripper"], dtype=np.float32)
-        if gripper.ndim == 0:
-            gripper = gripper[np.newaxis]
+        # eef_pos = np.asarray(data["eef_pos"], dtype=np.float32)
+        # eef_rot = np.asarray(data["eef_rot"], dtype=np.float32)
+        # gripper = np.asarray(data["gripper"], dtype=np.float32)
+        # if gripper.ndim == 0:
+        #     gripper = gripper[np.newaxis]
 
-        state = np.concatenate([eef_pos, eef_rot, gripper])
+        # state = np.concatenate([eef_pos, eef_rot, gripper])
+        if "state" in data and "eef_pos" not in data:
+            state = np.asarray(data["state"], dtype=np.float32)
+            eef_pos = state[..., :3]
+            eef_rot = state[..., 3:6]
+            gripper = state[..., 6:7]
+        else:
+            eef_pos = np.asarray(data["eef_pos"], dtype=np.float32)
+            eef_rot = np.asarray(data["eef_rot"], dtype=np.float32)
+            gripper = np.asarray(data["gripper"], dtype=np.float32)
+            if gripper.ndim == 0:
+                gripper = gripper[np.newaxis]
+            state = np.concatenate([eef_pos, eef_rot, gripper])
 
         base_image = _parse_image(data["base_rgb"])
         wrist_image = _parse_image(data["wrist_rgb"])
